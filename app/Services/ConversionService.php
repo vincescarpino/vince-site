@@ -4,6 +4,15 @@ namespace App\Services;
 
 use App\Contracts\ConverterInterface;
 use App\Services\Converters\CsvToJsonConverter;
+use App\Services\Converters\JsonToCsvConverter;
+use App\Services\Converters\CsvToXmlConverter;
+use App\Services\Converters\XmlToCsvConverter;
+use App\Services\Converters\JsonToXmlConverter;
+use App\Services\Converters\XmlToJsonConverter;
+use App\Services\Converters\JsonToYamlConverter;
+use App\Services\Converters\YamlToJsonConverter;
+use App\Services\Converters\CsvToYamlConverter;
+use App\Services\Converters\YamlToCsvConverter;
 use InvalidArgumentException;
 
 class ConversionService
@@ -15,7 +24,18 @@ class ConversionService
     {
         $this->converters = [
             new CsvToJsonConverter(),
-            // Register new converters here as you add them
+            new CsvToXmlConverter(),
+            new CsvToYamlConverter(),
+
+            new JsonToCsvConverter(),
+            new JsonToXmlConverter(),
+            new JsonToYamlConverter(),
+
+            new XmlToCsvConverter(),
+            new XmlToJsonConverter(),
+
+            new YamlToCsvConverter(),
+            new YamlToJsonConverter(),
         ];
     }
 

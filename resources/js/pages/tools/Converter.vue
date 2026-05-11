@@ -9,13 +9,16 @@ const props = defineProps<{
 }>()
 
 // ── State ──────────────────────────────────────────────────────────
-const file            = ref<File | null>(null)
-const detectedFormat  = ref<string | null>(null)
-const selectedFormat  = ref<string | null>(null)
-const conversionId    = ref<number | null>(null)
-const status          = ref<'idle' | 'uploading' | 'processing' | 'done' | 'failed'>('idle')
-const errorMessage    = ref<string | null>(null)
-const isDragging      = ref(false)
+const file              = ref<File | null>(null)
+const detectedFormat    = ref<string | null>(null)
+const selectedFormat    = ref<string | null>(null)
+const conversionId      = ref<number | null>(null)
+const completedFormat   = ref<string | null>(null)
+const status            = ref<'idle' | 'uploading' | 'processing' | 'done' | 'failed'>('idle')
+const errorMessage      = ref<string | null>(null)
+const isDragging        = ref(false)
+const fileInputKey      = ref(0)
+const conversionCache   = ref<Record<string, number>>({})
 let   pollInterval: ReturnType<typeof setInterval> | null = null
 
 // ── Computed ───────────────────────────────────────────────────────
@@ -25,7 +28,10 @@ const availableFormats = computed(() => {
 })
 
 const canConvert = computed(() =>
-    file.value && detectedFormat.value && selectedFormat.value && status.value === 'idle'
+    file.value &&
+    detectedFormat.value &&
+    selectedFormat.value &&
+    status.value === 'idle'
 )
 
 // ── File handling ──────────────────────────────────────────────────
@@ -43,10 +49,10 @@ function handleFile(incoming: File) {
     reset()
     file.value           = incoming
     detectedFormat.value = getExtension(incoming.name)
-    selectedFormat.value = null
 }
 
 function onFileInput(e: Event) {
+    if (status.value !== 'idle') return 
     const input = e.target as HTMLInputElement
     if (input.files?.[0]) handleFile(input.files[0])
 }
@@ -57,25 +63,45 @@ function onDrop(e: DragEvent) {
     if (dropped) handleFile(dropped)
 }
 
-function removeFile() {
-    reset()
+function reset() {
+    console.log('reset called, status was:', status.value)
+    stopPolling()
+    file.value            = null
+    detectedFormat.value  = null
+    selectedFormat.value  = null
+    conversionId.value    = null
+    completedFormat.value = null
+    status.value          = 'idle'
+    errorMessage.value    = null
+    conversionCache.value = {}
+    fileInputKey.value++
+    console.log('reset done, fileInputKey is now:', fileInputKey.value)
 }
 
-function reset() {
-    file.value           = null
-    detectedFormat.value = null
-    selectedFormat.value = null
-    conversionId.value   = null
-    status.value         = 'idle'
-    errorMessage.value   = null
+// ── Format selection ───────────────────────────────────────────────
+function selectFormat(fmt: string) {
+    selectedFormat.value = fmt
     stopPolling()
+
+    if (conversionCache.value[fmt]) {
+        conversionId.value    = conversionCache.value[fmt]
+        completedFormat.value = fmt
+        status.value          = 'done'
+        errorMessage.value    = null
+        return
+    }
+
+    conversionId.value    = null
+    completedFormat.value = null
+    status.value          = 'idle'
+    errorMessage.value    = null
 }
 
 // ── Conversion ─────────────────────────────────────────────────────
 async function submit() {
     if (!canConvert.value || !file.value || !detectedFormat.value || !selectedFormat.value) return
 
-    status.value = 'uploading'
+    status.value       = 'uploading'
     errorMessage.value = null
 
     const form = new FormData()
@@ -103,7 +129,11 @@ function startPolling() {
         try {
             const { data } = await axios.get(`/tools/converter/${conversionId.value}/status`)
             if (data.status === 'done') {
-                status.value = 'done'
+                status.value          = 'done'
+                completedFormat.value = selectedFormat.value
+                if (selectedFormat.value) {
+                    conversionCache.value[selectedFormat.value] = conversionId.value!
+                }
                 stopPolling()
             } else if (data.status === 'failed') {
                 status.value       = 'failed'
@@ -143,22 +173,24 @@ function downloadFile() {
 
                 <!-- ── Drop Zone ───────────────────────────────────── -->
                 <div
-                    class="relative p-5 border-b border-border transition-colors"
-                    :class="isDragging ? 'bg-primary/5' : 'bg-card'"
-                    @dragover.prevent="isDragging = true"
-                    @dragleave="isDragging = false"
-                    @drop.prevent="onDrop"
-                >
+                class="relative p-5 border-b border-border transition-colors"
+                :class="isDragging ? 'bg-primary/5' : 'bg-card'"
+                @dragover.prevent="isDragging = true"
+                @dragleave="isDragging = false"
+                @drop.prevent="onDrop"
+            >
+                    <!-- Input always on top, never disabled -->
                     <input
+                        :key="fileInputKey"
                         type="file"
                         id="file-input"
-                        class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                        :disabled="status !== 'idle'"
+                        class="absolute inset-0 w-full h-full opacity-0 z-10"
+                        :class="status === 'idle' ? 'cursor-pointer' : 'cursor-default pointer-events-none'"
                         @change="onFileInput"
                     />
 
                     <!-- No file -->
-                    <div v-if="!file" class="flex flex-col items-center justify-center py-8 text-center pointer-events-none">
+                    <div v-if="!file" class="flex flex-col items-center justify-center py-8 text-center">
                         <svg class="w-10 h-10 text-muted-foreground/40 mb-3" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.5">
                             <path d="M20 26V14M14 20l6-6 6 6"/>
                             <path d="M8 28v3a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2v-3"/>
@@ -170,7 +202,7 @@ function downloadFile() {
                     </div>
 
                     <!-- File selected -->
-                    <div v-else class="flex items-center gap-3 pointer-events-none">
+                      <div v-else class="flex items-center gap-3">
                         <span class="font-mono text-xs font-semibold px-2 py-1 rounded-md bg-primary/10 text-primary uppercase tracking-wider">
                             {{ detectedFormat }}
                         </span>
@@ -178,9 +210,9 @@ function downloadFile() {
                             <p class="text-sm font-medium truncate">{{ file.name }}</p>
                             <p class="text-xs text-muted-foreground">{{ formatBytes(file.size) }}</p>
                         </div>
-                        <button
-                            class="pointer-events-auto p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors z-10 relative"
-                            @click.stop="removeFile"
+                         <button
+                            class="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors relative z-20"
+                            @click.stop="reset"
                             aria-label="Remove file"
                         >
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -196,17 +228,14 @@ function downloadFile() {
                         Output Format
                     </p>
 
-                    <!-- No file yet -->
                     <p v-if="!detectedFormat" class="text-xs text-muted-foreground italic">
                         Detect a file above to see available conversions
                     </p>
 
-                    <!-- No supported formats -->
                     <p v-else-if="availableFormats.length === 0" class="text-xs text-muted-foreground italic">
                         No supported conversions for <span class="font-mono">.{{ detectedFormat }}</span> yet
                     </p>
 
-                    <!-- Format chips -->
                     <div v-else class="flex flex-wrap gap-2">
                         <button
                             v-for="fmt in availableFormats"
@@ -215,7 +244,7 @@ function downloadFile() {
                             :class="selectedFormat === fmt
                                 ? 'border-primary bg-primary/10 text-primary'
                                 : 'border-border text-muted-foreground hover:border-primary/50 hover:text-primary'"
-                            @click="selectedFormat = fmt"
+                            @click="selectFormat(fmt)"
                         >
                             {{ fmt.toUpperCase() }}
                         </button>
@@ -225,7 +254,6 @@ function downloadFile() {
                 <!-- ── Actions ─────────────────────────────────────── -->
                 <div class="p-5 bg-card">
 
-                    <!-- Status messages -->
                     <div v-if="status === 'uploading'" class="flex items-center gap-2 mb-4 text-xs text-muted-foreground">
                         <span class="w-2 h-2 rounded-full bg-yellow-400 animate-pulse"/>
                         Uploading…
@@ -238,7 +266,7 @@ function downloadFile() {
                         <span class="w-2 h-2 rounded-full bg-red-500"/>
                         {{ errorMessage ?? 'Something went wrong.' }}
                     </div>
-                    <div v-else-if="status === 'done'" class="flex items-center gap-2 mb-4 text-xs text-green-600 dark:text-green-400">
+                    <div v-else-if="status === 'done' && completedFormat === selectedFormat" class="flex items-center gap-2 mb-4 text-xs text-green-600 dark:text-green-400">
                         <span class="w-2 h-2 rounded-full bg-green-500"/>
                         Conversion complete!
                     </div>
@@ -258,7 +286,7 @@ function downloadFile() {
 
                         <!-- Download -->
                         <button
-                            v-if="status === 'done'"
+                            v-if="status === 'done' && completedFormat === selectedFormat"
                             class="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium border border-primary text-primary hover:bg-primary/10 transition-colors"
                             @click="downloadFile"
                         >
